@@ -1,0 +1,99 @@
+name: Build apps
+
+on:
+  push:
+    tags: ["v*"]        # push tag v1.0.0 -> build + tạo Release
+  workflow_dispatch:    # bấm "Run workflow" trên tab Actions để build thủ công
+
+permissions:
+  contents: write
+
+env:
+  APP_NAME: IV Curve Compare
+  KGB_FILE: KGB-86PIN-IV-CURVE.xlsx
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: windows
+          - os: macos-latest    # Apple Silicon (M1/M2/M3...)
+            target: macos
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Build (Windows .exe)
+        if: matrix.target == 'windows'
+        run: |
+          pyinstaller --noconfirm --clean --onefile --windowed \
+            --name "$APP_NAME" \
+            --add-data "$KGB_FILE:." \
+            --hidden-import openpyxl \
+            iv_curve_compare.py
+          mkdir -p release
+          cp "dist/$APP_NAME.exe" "release/IV-Curve-Compare-Windows.exe"
+
+      - name: Build (Windows portable folder .zip)
+        if: matrix.target == 'windows'
+        run: |
+          # Dạng thư mục: không giải nén vào %TEMP% -> ít bị antivirus/policy công ty chặn
+          pyinstaller --noconfirm --windowed \
+            --name "$APP_NAME" \
+            --add-data "$KGB_FILE:." \
+            --hidden-import openpyxl \
+            --distpath dist_onedir --workpath build_onedir \
+            iv_curve_compare.py
+          cd dist_onedir
+          7z a -tzip "../release/IV-Curve-Compare-Windows-portable.zip" "$APP_NAME"
+
+      - name: Build (macOS .app + .dmg)
+        if: matrix.target == 'macos'
+        run: |
+          pyinstaller --noconfirm --clean --windowed \
+            --name "$APP_NAME" \
+            --osx-bundle-identifier com.wm2305.ivcurve \
+            --add-data "$KGB_FILE:." \
+            --hidden-import openpyxl \
+            iv_curve_compare.py
+          mkdir -p dmg_staging release
+          cp -R "dist/$APP_NAME.app" dmg_staging/
+          ln -s /Applications dmg_staging/Applications
+          hdiutil create -volname "$APP_NAME" -srcfolder dmg_staging \
+            -ov -format UDZO "release/IV-Curve-Compare-macOS.dmg"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: IV-Curve-Compare-${{ matrix.target }}
+          path: release/*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release/*

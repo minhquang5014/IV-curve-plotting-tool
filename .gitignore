@@ -1,0 +1,22 @@
+# Ảnh và folder output
+*.png
+*_IV/
+
+# Dữ liệu đo: chỉ đưa file KGB lên repo (được đóng gói kèm app)
+*.xlsx
+*.xls
+!KGB-86PIN-IV-CURVE.xlsx
+~$*
+
+# Build
+build/
+dist/
+release/
+dmg_staging/
+*.spec
+__pycache__/
+.venv/
+venv/
+.DS_Store
+build_onedir/
+dist_onedir/
