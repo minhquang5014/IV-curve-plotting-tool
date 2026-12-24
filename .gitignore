@@ -6,6 +6,7 @@
 *.xlsx
 *.xls
 !KGB-86PIN-IV-CURVE.xlsx
+!IV_curve_config.xlsx
 ~$*
 
 # Build
@@ -20,3 +21,5 @@ venv/
 .DS_Store
 build_onedir/
 dist_onedir/
+*.exe
+*.dmg

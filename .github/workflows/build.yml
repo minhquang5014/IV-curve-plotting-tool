@@ -11,6 +11,7 @@ permissions:
 env:
   APP_NAME: IV Curve Compare
   KGB_FILE: KGB-86PIN-IV-CURVE.xlsx
+  CONFIG_FILE: IV_curve_config.xlsx
 
 jobs:
   build:
@@ -46,6 +47,7 @@ jobs:
           pyinstaller --noconfirm --clean --onefile --windowed \
             --name "$APP_NAME" \
             --add-data "$KGB_FILE:." \
+            --add-data "$CONFIG_FILE:." \
             --hidden-import openpyxl \
             iv_curve_compare.py
           mkdir -p release
@@ -58,6 +60,7 @@ jobs:
           pyinstaller --noconfirm --windowed \
             --name "$APP_NAME" \
             --add-data "$KGB_FILE:." \
+            --add-data "$CONFIG_FILE:." \
             --hidden-import openpyxl \
             --distpath dist_onedir --workpath build_onedir \
             iv_curve_compare.py
@@ -71,6 +74,7 @@ jobs:
             --name "$APP_NAME" \
             --osx-bundle-identifier com.wm2305.ivcurve \
             --add-data "$KGB_FILE:." \
+            --add-data "$CONFIG_FILE:." \
             --hidden-import openpyxl \
             iv_curve_compare.py
           mkdir -p dmg_staging release

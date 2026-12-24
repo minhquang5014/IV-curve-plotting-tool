@@ -2,7 +2,16 @@
 
 So sánh IV curve giữa unit Good (KGB) và unit FAIL. Mỗi sheet Excel là 1 pin, gồm 2 cột `CH1 Voltage` và `CH1 Current`.
 Tool chỉ plot các pin mà file FAIL có đo. Tên pin được so khớp không phân biệt hoa/thường.
-Ảnh được lưu vào folder `<tên file FAIL>_IV` nằm cạnh file FAIL.
+Ảnh được lưu vào folder `<tên file FAIL>_IV` nằm cạnh file FAIL, tên ảnh dạng `<Location>_<Pin name>_IV.png`.
+
+### File config `IV_curve_config.xlsx`
+
+Gồm 3 cột `No | Location | Pin name`.
+
+- Sheet được đặt tên theo số No (ví dụ `73`, `74`) sẽ được đổi sang Location (`K9`, `L9`) theo config.
+- Pin name được ghi lên tiêu đề ảnh.
+- Sheet có hậu tố, ví dụ `74-KGB` hoặc `AA15 (retest)`, được tính là cùng pin và vẽ chung 1 ảnh.
+- Pin nguồn mà file KGB không đo (D1, D30, L9, T3, U10) sẽ dùng KGB của pin cùng net. Ví dụ U10 dùng KGB của U9 (VDD_BUCK0).
 
 ## Chạy từ source
 
