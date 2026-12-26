@@ -1,6 +1,7 @@
 # Ảnh và folder output
 *.png
 *_IV/
+*_IV_aligned/
 
 # Dữ liệu đo: chỉ đưa file KGB lên repo (được đóng gói kèm app)
 *.xlsx
@@ -23,3 +24,6 @@ build_onedir/
 dist_onedir/
 *.exe
 *.dmg
+*.xlsm
+!A0 template - KGB HPH.xlsm
+*.zip

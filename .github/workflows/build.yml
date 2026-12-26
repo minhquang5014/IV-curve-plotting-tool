@@ -1,4 +1,4 @@
-name: Build apps
+name: Build Windows app
 
 on:
   push:
@@ -9,21 +9,13 @@ permissions:
   contents: write
 
 env:
-  APP_NAME: IV Curve Compare
-  KGB_FILE: KGB-86PIN-IV-CURVE.xlsx
+  APP_NAME: A0-IV-Compare
+  TEMPLATE_FILE: A0 template - KGB HPH.xlsm
   CONFIG_FILE: IV_curve_config.xlsx
 
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            target: windows
-          - os: macos-latest    # Apple Silicon (M1/M2/M3...)
-            target: macos
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     defaults:
       run:
         shell: bash
@@ -41,52 +33,26 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Build (Windows .exe)
-        if: matrix.target == 'windows'
+      - name: Smoke test (import + đọc template)
+        run: |
+          python -c "import a0_compare_gui as g, rma_to_a0 as r; print(len(r.read_template_blocks('$TEMPLATE_FILE')), 'pins in template')"
+
+      - name: Build .exe
         run: |
           pyinstaller --noconfirm --clean --onefile --windowed \
             --name "$APP_NAME" \
-            --add-data "$KGB_FILE:." \
+            --add-data "$TEMPLATE_FILE:." \
             --add-data "$CONFIG_FILE:." \
+            --collect-all tkinterdnd2 \
             --hidden-import openpyxl \
-            iv_curve_compare.py
+            a0_compare_gui.py
           mkdir -p release
-          cp "dist/$APP_NAME.exe" "release/IV-Curve-Compare-Windows.exe"
-
-      - name: Build (Windows portable folder .zip)
-        if: matrix.target == 'windows'
-        run: |
-          # Dạng thư mục: không giải nén vào %TEMP% -> ít bị antivirus/policy công ty chặn
-          pyinstaller --noconfirm --windowed \
-            --name "$APP_NAME" \
-            --add-data "$KGB_FILE:." \
-            --add-data "$CONFIG_FILE:." \
-            --hidden-import openpyxl \
-            --distpath dist_onedir --workpath build_onedir \
-            iv_curve_compare.py
-          cd dist_onedir
-          7z a -tzip "../release/IV-Curve-Compare-Windows-portable.zip" "$APP_NAME"
-
-      - name: Build (macOS .app + .dmg)
-        if: matrix.target == 'macos'
-        run: |
-          pyinstaller --noconfirm --clean --windowed \
-            --name "$APP_NAME" \
-            --osx-bundle-identifier com.wm2305.ivcurve \
-            --add-data "$KGB_FILE:." \
-            --add-data "$CONFIG_FILE:." \
-            --hidden-import openpyxl \
-            iv_curve_compare.py
-          mkdir -p dmg_staging release
-          cp -R "dist/$APP_NAME.app" dmg_staging/
-          ln -s /Applications dmg_staging/Applications
-          hdiutil create -volname "$APP_NAME" -srcfolder dmg_staging \
-            -ov -format UDZO "release/IV-Curve-Compare-macOS.dmg"
+          cp "dist/$APP_NAME.exe" "release/$APP_NAME.exe"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: IV-Curve-Compare-${{ matrix.target }}
+          name: A0-IV-Compare-windows
           path: release/*
 
   release:

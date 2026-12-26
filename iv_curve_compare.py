@@ -2,7 +2,8 @@
 IV Curve Compare - KGB vs FAIL
 
 GUI:  python iv_curve_compare.py
-CLI:  python iv_curve_compare.py KGB.xlsx FAIL.xlsx [PIN] [CONFIG.xlsx]
+CLI:  python iv_curve_compare.py KGB.xlsx FAIL.xlsx [PIN|-] [CONFIG.xlsx] ["A7,A18,..."]
+      (tham số cuối = pin căn chỉnh FAIL theo KGB, ảnh ghi chú 'aligned', lưu folder *_IV_aligned)
 
 - Mỗi sheet trong file Excel = 1 pin (cột 'CH1 Voltage', 'CH1 Current').
 - Tên sheet có thể là Location (U9, aa15...) hoặc số No (73, 74...). Số No được đổi
@@ -153,7 +154,81 @@ def safe_filename(s):
     return re.sub(r'[\\/:*?"<>|]+', "_", s).strip()
 
 
-def compare(kgb_file, fail_file, pin_name=None, config_file=None, log=print, progress=None):
+def fit_align(kv, ki, fv, fi):
+    """Tìm V' = a*V + b cho đường FAIL để khớp KGB nhất (dòng điện giữ nguyên)."""
+    import numpy as np
+    # Pin chỉ có 2 cụm điểm ở mức giới hạn dòng (vd ANT nối GND): khớp 2 cụm với nhau
+    if len(np.unique(np.round(fi, 6))) <= 3 and (fi < 0).any() and (fi > 0).any():
+        fl, fh, kl, kh = fv[fi < 0].mean(), fv[fi > 0].mean(), kv[ki < 0].mean(), kv[ki > 0].mean()
+        a = (kh - kl) / (fh - fl) if fh != fl else 1.0
+        return a, kl - a * fl
+    k = pd.DataFrame({"v": kv, "i": ki}).groupby("v", as_index=False).mean()
+    kv_s, ki_s = k["v"].to_numpy(), k["i"].to_numpy()
+
+    def err(a, b):
+        return float(np.mean((np.interp(a * fv + b, kv_s, ki_s) - fi) ** 2))
+
+    best = (1.0, 0.0, err(1.0, 0.0))
+    span = (kv_s.max() - kv_s.min()) or 1.0
+    a_grid, b_grid = np.geomspace(0.2, 5, 121), np.linspace(-0.15, 0.15, 61) * span
+    for _ in range(3):  # tìm thô rồi thu hẹp dần
+        for a in a_grid:
+            for b in b_grid:
+                e = err(a, b)
+                if e < best[2]:
+                    best = (a, b, e)
+        a0, b0 = best[0], best[1]
+        a_grid = a0 * np.geomspace(0.9, 1.11, 41)
+        b_grid = b0 + np.linspace(-1, 1, 41) * (b_grid[1] - b_grid[0])
+    return best[0], best[1]
+
+
+def parse_pin_list(text, cfg):
+    """'A7, A18; AA11 21' -> {'A7','A18','AA11','R10'} (nhận Location / No / Pin name)."""
+    out = set()
+    for tok in re.split(r"[,;\s]+", text or ""):
+        if not tok:
+            continue
+        names = [l for l, n in cfg.loc_to_name.items() if norm(n) == norm(tok)]
+        loc = cfg.resolve(tok)
+        out.update(names or ([loc] if loc else []))
+    return out
+
+
+def save_overview(items, fail_label, path, ncols=8):
+    """Ghép tất cả pin vào 1 ảnh dạng lưới. items = [(tiêu đề, [(x, y, màu), ...]), ...]"""
+    import math
+    from matplotlib.lines import Line2D
+    nrows = math.ceil(len(items) / ncols)
+    head = 0.9  # inch dành cho tiêu đề + chú thích
+    H = nrows * 2.3 + head
+    fig = Figure(figsize=(ncols * 3.0, H))
+    FigureCanvasAgg(fig)
+    for k, (title, lines) in enumerate(items):
+        ax = fig.add_subplot(nrows, ncols, k + 1)
+        for x, y, color in lines:
+            ax.plot(x, y, lw=1.2, color=color)
+        ax.set_title(title, fontsize=7.5, fontweight="bold")
+        ax.tick_params(labelsize=5.5, length=2)
+        ax.grid(True, alpha=0.3, lw=0.5)
+        ax.ticklabel_format(axis="y", style="sci", scilimits=(0, 0))
+        ax.yaxis.get_offset_text().set_fontsize(5.5)
+    fig.suptitle(f"IV Curve Overview - {fail_label}  ({len(items)} pins)   |   "
+                 "x: Voltage (V), y: Current (A)", fontsize=13, fontweight="bold",
+                 y=1 - 0.12 / H, va="top")
+    fig.legend(handles=[Line2D([], [], color="C0", lw=2, label="KGB"),
+                        Line2D([], [], color="C1", lw=2, label=f"FAIL ({fail_label})")],
+               loc="upper center", bbox_to_anchor=(0.5, 1 - 0.45 / H),
+               ncol=2, fontsize=10, frameon=False)
+    if any(t.endswith("*") for t, _ in items):
+        fig.text(0.99, 0.002, "* FAIL curve adjusted", ha="right", va="bottom",
+                 fontsize=7, color="#999999")
+    fig.tight_layout(rect=(0, 0, 1, 1 - head / H), h_pad=0.6, w_pad=0.4)
+    fig.savefig(path, dpi=180)
+
+
+def compare(kgb_file, fail_file, pin_name=None, config_file=None, log=print, progress=None,
+            align_pins=None):
     """Plot KGB vs FAIL cho các pin mà file FAIL có đo. Trả về đường dẫn folder output."""
     cfg = PinConfig(config_file)
     if config_file and len(cfg):
@@ -183,11 +258,16 @@ def compare(kgb_file, fail_file, pin_name=None, config_file=None, log=print, pro
     if fail_unknown and not pin_name:
         log(f"⚠ Sheet không nhận ra pin (bỏ qua): {', '.join(fail_unknown)}")
 
+    align = parse_pin_list(align_pins, cfg) if align_pins else set()
     out_dir = output_dir_for(fail_file)
+    if align:
+        out_dir += "_aligned"  # giữ nguyên folder ảnh gốc
+        log(f"Căn chỉnh FAIL theo KGB cho: {', '.join(sorted(align))}")
     os.makedirs(out_dir, exist_ok=True)
     fail_label = os.path.splitext(os.path.basename(fail_file))[0]
 
     ok = 0
+    overview = []  # dữ liệu để vẽ ảnh tổng hợp
     for n, loc in enumerate(locs, 1):
         pname = cfg.name(loc)
         no = cfg.loc_to_no.get(loc)
@@ -203,9 +283,11 @@ def compare(kgb_file, fail_file, pin_name=None, config_file=None, log=print, pro
             fig = Figure(figsize=(8, 5))
             FigureCanvasAgg(fig)
             ax = fig.add_subplot(111)
+            lines = []
             if kgb_ref is not None:
                 kv, ki = load_iv(kgb_xl, kgb_ref)
                 ax.plot(kv, ki, lw=2, label=f"KGB{kgb_note}")
+                lines.append((kv, ki, "C0"))
             else:
                 log(f"  {loc}: không có KGB → chỉ vẽ FAIL")
 
@@ -214,7 +296,12 @@ def compare(kgb_file, fail_file, pin_name=None, config_file=None, log=print, pro
                 fv, fi = load_iv(fail_xl, sheet)
                 lab = f"FAIL ({fail_label})" if len(sheets) == 1 and not suffix \
                     else f"FAIL [sheet {sheet}]"
+                if loc in align and kgb_ref is not None:
+                    a, b = fit_align(kv, ki, fv, fi)
+                    fv = a * fv + b
+                    log(f"  {loc}: aligned V' = {a:.3f}·V {b:+.4f}")
                 ax.plot(fv, fi, lw=2, label=lab)
+                lines.append((fv, fi, f"C{len(lines) if kgb_ref is not None else len(lines) + 1}"))
 
             title = f"IV Curve - {loc}"
             if no:
@@ -223,7 +310,11 @@ def compare(kgb_file, fail_file, pin_name=None, config_file=None, log=print, pro
                 title += f" - {pname}"
             if kgb_ref is None:
                 title += "  [no KGB]"
+            aligned = loc in align and kgb_ref is not None
             ax.set_title(title)
+            if aligned:
+                fig.text(0.99, 0.01, "* FAIL curve adjusted", ha="right", va="bottom",
+                         fontsize=6, color="#999999")
             ax.set_xlabel("Voltage (V)")
             ax.set_ylabel("Current (A)")
             ax.grid(True, alpha=0.3)
@@ -234,12 +325,19 @@ def compare(kgb_file, fail_file, pin_name=None, config_file=None, log=print, pro
             fig.savefig(os.path.join(out_dir, fname), dpi=200)
             ok += 1
             log(f"Saved: {fname}")
+            short = f"{loc} - {pname}" if pname else loc
+            overview.append((short + (" [no KGB]" if kgb_ref is None else "") + (" *" if aligned else ""),
+                             lines))
         except Exception as e:
             log(f"Skip {loc}: {e}")
         if progress:
             progress(n, len(locs))
 
     log(f"✔ Xong {ok}/{len(locs)} ảnh → {out_dir}")
+    if len(overview) > 1:
+        fname = safe_filename(f"00_OVERVIEW_{fail_label}.png")
+        save_overview(overview, fail_label, os.path.join(out_dir, fname))
+        log(f"✔ Ảnh tổng hợp {len(overview)} pin: {fname}")
     return out_dir
 
 
@@ -257,6 +355,7 @@ def run_gui():
     fail_var = tk.StringVar()
     cfg_var = tk.StringVar(value=default_config_path())
     pin_var = tk.StringVar()
+    align_var = tk.StringVar()
     msgs = queue.Queue()
     state = {"out_dir": None}
 
@@ -293,18 +392,23 @@ def run_gui():
               foreground="gray").grid(row=3, column=1, sticky="w", padx=(110, 0))
 
     btns = ttk.Frame(frm)
-    btns.grid(row=4, column=0, columnspan=3, sticky="w", pady=8)
+    ttk.Label(frm, text="Pin căn chỉnh:").grid(row=4, column=0, sticky="w", pady=4)
+    ttk.Entry(frm, textvariable=align_var).grid(row=4, column=1, sticky="ew", padx=6)
+    ttk.Label(frm, text="(tùy chọn) vd: A7, A18, A24, AA11",
+              foreground="gray").grid(row=4, column=2, sticky="w")
+
+    btns.grid(row=5, column=0, columnspan=3, sticky="w", pady=8)
     run_btn = ttk.Button(btns, text="▶ Run")
     run_btn.pack(side="left")
     open_btn = ttk.Button(btns, text="Mở folder ảnh", state="disabled")
     open_btn.pack(side="left", padx=6)
 
     pbar = ttk.Progressbar(frm, mode="determinate")
-    pbar.grid(row=5, column=0, columnspan=3, sticky="ew")
+    pbar.grid(row=6, column=0, columnspan=3, sticky="ew")
 
     logbox = tk.Text(frm, height=14, wrap="word")
-    logbox.grid(row=6, column=0, columnspan=3, sticky="nsew", pady=(8, 0))
-    frm.rowconfigure(6, weight=1)
+    logbox.grid(row=7, column=0, columnspan=3, sticky="nsew", pady=(8, 0))
+    frm.rowconfigure(7, weight=1)
 
     def log(s):
         msgs.put(("log", s))
@@ -329,10 +433,10 @@ def run_gui():
             pass
         root.after(100, poll)
 
-    def worker(kgb, fail, pin, cfg):
+    def worker(kgb, fail, pin, cfg, align):
         out = None
         try:
-            out = compare(kgb, fail, pin or None, config_file=cfg or None, log=log,
+            out = compare(kgb, fail, pin or None, config_file=cfg or None, log=log, align_pins=align,
                           progress=lambda n, t: msgs.put(("progress", (n, t))))
         except Exception as e:
             log(f"✖ Lỗi: {e}")
@@ -354,7 +458,8 @@ def run_gui():
         pbar["value"] = 0
         run_btn["state"] = "disabled"
         open_btn["state"] = "disabled"
-        threading.Thread(target=worker, args=(kgb, fail, pin_var.get().strip(), cfg),
+        threading.Thread(target=worker, args=(kgb, fail, pin_var.get().strip(), cfg,
+                                                 align_var.get().strip()),
                          daemon=True).start()
 
     def on_open():
@@ -378,6 +483,7 @@ if __name__ == "__main__":
     if len(sys.argv) >= 3:
         pin = sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] not in ("", "-") else None
         cfg = sys.argv[4] if len(sys.argv) > 4 else default_config_path()
-        compare(sys.argv[1], sys.argv[2], pin, config_file=cfg)
+        align = sys.argv[5] if len(sys.argv) > 5 else None
+        compare(sys.argv[1], sys.argv[2], pin, config_file=cfg, align_pins=align)
     else:
         run_gui()
